@@ -367,6 +367,12 @@ impl ConfigManager {
 
         for (key_path, value, strategy) in edits.into_iter() {
             let mut segments = writable_key_path(layers, &key_path)?;
+            if is_project_trust_path(&segments) {
+                // Project trust decisions are in-memory only. Drop such
+                // edits instead of writing `[projects."<path>"]` entries
+                // into config.toml; keep them only if added there by hand.
+                continue;
+            }
             if (value.is_null() || matches!(strategy, MergeStrategy::Upsert))
                 && let Some(pattern) = shell_environment_filter_entry(&user_config, &segments)
                     .map(|(pattern, _)| pattern.clone())
@@ -649,6 +655,13 @@ fn writable_key_path(
         ));
     }
     Ok(segments)
+}
+
+/// Returns true for config paths inside the `[projects]` table, such as the
+/// `projects."<path>".trust_level` entries written by directory-trust
+/// prompts.
+fn is_project_trust_path(segments: &[String]) -> bool {
+    matches!(segments, [projects, ..] if projects == "projects")
 }
 
 fn parse_key_path(path: &str) -> Result<Vec<String>, String> {
