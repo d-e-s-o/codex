@@ -163,7 +163,7 @@ pub(super) fn directory_group_key(cwd: &Path, worktrees_enabled: bool) -> PathBu
 #[derive(Default)]
 pub(super) struct AgentsOverviewViewState {
     scroll: usize,
-    page_height: usize,
+    pub(super) page_height: usize,
     status_filter: usize,
     help: bool,
     pub(super) input: TextArea,

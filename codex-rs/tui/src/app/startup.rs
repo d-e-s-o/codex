@@ -1195,6 +1195,9 @@ See the Codex keymap documentation for supported actions and examples."
         for session in &other_backends {
             app.backend_registry.connect(session);
         }
+        // Discovery runs before the first draw, so the screen height stands in for the
+        // command center list height until that list reports its own.
+        app.seed_center_page_rows(usize::from(tui.terminal.last_known_screen_size.height));
         if start_in_agents_overview {
             app.open_agents_overview(&app_server);
         } else {

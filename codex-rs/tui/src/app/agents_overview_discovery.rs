@@ -22,7 +22,10 @@ use std::sync::PoisonError;
 use tokio_util::task::AbortOnDropHandle;
 use uuid::Uuid;
 
-const PAGE_SIZE: u32 = 10;
+/// Source pages follow the height of the command center list, bounded below for callers
+/// that refresh before a height is known and above by the page size `thread/list` accepts.
+const MIN_PAGE_SIZE: u32 = 10;
+const MAX_PAGE_SIZE: u32 = 100;
 
 // Pair each row with its batched receipt before buffering or merging source pages.
 fn listed_threads(page: ThreadListResponse) -> impl Iterator<Item = (Thread, bool)> {
@@ -132,7 +135,7 @@ impl Default for SourcePage {
             rows: VecDeque::new(),
             exhausted: false,
             sort_key: ThreadSortKey::RecencyAt,
-            page_size: PAGE_SIZE,
+            page_size: MIN_PAGE_SIZE,
         }
     }
 }
@@ -143,6 +146,16 @@ pub(crate) struct AgentsOverviewDiscovery {
 }
 
 impl AgentsOverviewDiscovery {
+    /// Size each source page for a list that shows `rows` tasks at a time.
+    pub(super) fn set_page_rows(&mut self, rows: usize) {
+        let rows = u32::try_from(rows)
+            .unwrap_or(MAX_PAGE_SIZE)
+            .clamp(MIN_PAGE_SIZE, MAX_PAGE_SIZE);
+        for source in &mut self.sources {
+            source.page_size = rows;
+        }
+    }
+
     pub(super) fn has_more(&self) -> bool {
         self.sources
             .iter()
@@ -192,12 +205,13 @@ impl AgentsOverviewDiscovery {
 }
 
 impl SourcePage {
+    /// Fetch one list-sized page, keeping any rows still buffered from earlier pages.
     async fn fill(
         &mut self,
         handle: &AppServerRequestHandle,
         source_kinds: Vec<ThreadSourceKind>,
     ) -> bool {
-        if self.exhausted || self.rows.len() >= PAGE_SIZE as usize {
+        if self.exhausted || self.rows.len() >= self.page_size as usize {
             return true;
         }
         loop {
@@ -304,7 +318,7 @@ impl App {
             self.agents_overview.search_id = id;
         }
         for source in &mut cursor.sources {
-            source.page_size = 100;
+            source.page_size = MAX_PAGE_SIZE;
         }
         if matches!(handle, AppServerRequestHandle::Cloud(_)) {
             cursor.sources[1].exhausted = true;

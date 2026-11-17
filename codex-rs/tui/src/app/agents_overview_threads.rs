@@ -261,6 +261,18 @@ impl App {
         }
     }
 
+    /// Stand in for the list height with the screen height before its first render.
+    pub(super) fn seed_center_page_rows(&mut self, rows: usize) {
+        let mut state = self
+            .agents_overview
+            .view_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.page_height == 0 {
+            state.page_height = rows;
+        }
+    }
+
     pub(super) fn refresh_agents_overview_threads(&mut self, app_server: &AppServerSession) {
         self.agents_overview.pin_refresh_requested = true;
         self.agents_overview.refresh_thread_ids.extend(
@@ -380,17 +392,29 @@ impl App {
             && self.agents_overview.show_more_backends.remove(&backend_id);
         self.agents_overview.refresh_show_more = show_more;
         let discover = !initialized || show_more || (refill > 0 && source_has_more);
+        // Surface every row the page delivered, which is what fills the list; only
+        // removals ask for a bounded top-up of the vacancies they left behind.
         let limit = if initialized && refill > 0 {
             refill.min(10)
         } else {
-            10
+            usize::MAX
         };
+        // Page discovery by the list height so one round trip fills what is on screen.
+        let page_rows = self
+            .agents_overview
+            .view_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .page_height;
         let mut discovery = discover.then(|| {
-            self.agents_overview
+            let mut discovery = self
+                .agents_overview
                 .discovery
                 .get(&backend_id)
                 .cloned()
-                .unwrap_or_default()
+                .unwrap_or_default();
+            discovery.set_page_rows(page_rows);
+            discovery
         });
         let (mut thread_ids, foreign_thread_ids) =
             std::mem::take(&mut self.agents_overview.refresh_thread_ids)
