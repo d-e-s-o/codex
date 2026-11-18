@@ -5997,7 +5997,7 @@ async fn in_app_resume_picker_uses_the_host_directory_from_local_and_cloud() -> 
         tui.pause_events();
         let request = tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 5), async {
             tokio::select! {
-                result = app.open_resume_picker_for_backends(&mut tui, &mut backends) =>
+                result = app.open_resume_picker_for_backends(&mut tui, &mut backends, /*show_all*/ false) =>
                     panic!("picker exited before listing sessions: {result:?}"),
                 command = cloud_requests.recv() => {
                     assert!(!local_connected, "Cwd should only query Local");
@@ -6040,7 +6040,11 @@ async fn in_app_remote_resume_picker_lists_all_providers_after_provider_switch()
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_alt_screen_enabled(/*enabled*/ false);
     tui.pause_events();
-    let mut picker = Box::pin(app.open_resume_picker_for_backends(&mut tui, &mut backends));
+    let mut picker = Box::pin(app.open_resume_picker_for_backends(
+        &mut tui,
+        &mut backends,
+        /*show_all*/ false,
+    ));
     let params = tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 5), async {
         loop {
             if let Some(params) = recorded_params(&requests, "thread/list").pop() {

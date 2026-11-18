@@ -44,6 +44,7 @@ impl App {
         &mut self,
         tui: &mut tui::Tui,
         backends: &mut super::backend_sessions::BackendSessions,
+        show_all: bool,
     ) -> Result<AppRunControl> {
         let displayed_owner = self.selected_backend_id();
         let displayed_session = backends.registered_slot(displayed_owner);
@@ -81,6 +82,7 @@ impl App {
                 tui,
                 &self.config,
                 &self.local_settings,
+                show_all,
                 self.backend_preference_context.local_cwd.as_deref(),
                 crate::resume_picker::ResumePickerAppServers::new(sessions, picker_owner),
                 current_thread_id,
@@ -136,17 +138,43 @@ impl App {
             }
             SessionSelection::Exit
             | SessionSelection::StartFresh
-            | SessionSelection::AgentsOverview => match self.load_local_settings().await {
-                Ok((settings, show_raw_agent_reasoning)) => {
-                    self.config.show_raw_agent_reasoning = show_raw_agent_reasoning;
-                    self.local_settings = self.local_settings.preserve_live_settings(settings);
-                    self.refresh_live_preferences();
+            | SessionSelection::AgentsOverview => {
+                match self.load_local_settings().await {
+                    Ok((settings, show_raw_agent_reasoning)) => {
+                        self.config.show_raw_agent_reasoning = show_raw_agent_reasoning;
+                        self.local_settings = self.local_settings.preserve_live_settings(settings);
+                        self.refresh_live_preferences();
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "failed to reload preferences after closing the session picker")
+                    }
                 }
-                Err(err) => {
-                    tracing::warn!(%err, "failed to reload preferences after closing the session picker")
+                if self.current_displayed_thread_id().is_none()
+                    && !self.pending_startup_thread_start
+                {
+                    // The previous thread was archived or deleted, so the
+                    // command-center backdrop is nowhere to return to.
+                    if matches!(selection, SessionSelection::Exit) {
+                        return Ok(AppRunControl::Exit(ExitReason::UserRequested));
+                    }
+                    let control = self
+                        .new_agents_overview_session(tui, app_server, /*cwd*/ None)
+                        .await?;
+                    if self.current_displayed_thread_id().is_none() {
+                        self.pending_open_resume_picker = true;
+                        self.pending_open_resume_picker_show_all = true;
+                    }
+                    return Ok(control);
                 }
-            },
-            SessionSelection::Fork(_) => {}
+            }
+            SessionSelection::Fork(_) => {
+                if self.current_displayed_thread_id().is_none()
+                    && !self.pending_startup_thread_start
+                {
+                    self.pending_open_resume_picker = true;
+                    self.pending_open_resume_picker_show_all = true;
+                }
+            }
         }
 
         self.chat_widget.maybe_send_next_queued_input();

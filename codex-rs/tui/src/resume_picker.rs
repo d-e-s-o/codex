@@ -557,16 +557,13 @@ pub(crate) async fn run_resume_picker_from_existing_session_with_app_servers(
     tui: &mut Tui,
     config: &Config,
     local_settings: &crate::local_settings::LocalSettings,
+    show_all: bool,
     host_cwd: Option<&Path>,
     app_servers: ResumePickerAppServers,
     current_thread_id: Option<ThreadId>,
 ) -> Result<SessionSelection> {
-    let (backends, displayed_owner) = resume_picker_backends(
-        uses_remote_environment,
-        config,
-        /*include_non_interactive*/ false,
-        app_servers,
-    );
+    let (backends, displayed_owner) =
+        resume_picker_backends(uses_remote_environment, config, show_all, app_servers);
     // Directory filters use the host project even when the displayed thread
     // belongs to Cloud. Keep the actual thread owner for the archive guard.
     let (filter_owner, cwd) = if let Some(cwd) = host_cwd
@@ -582,7 +579,7 @@ pub(crate) async fn run_resume_picker_from_existing_session_with_app_servers(
         tui,
         cwd,
         local_settings,
-        /*show_all*/ false,
+        show_all,
         backends,
         filter_owner,
         SessionPickerLaunchContext::ExistingSession {
