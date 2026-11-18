@@ -4319,7 +4319,7 @@ impl App {
                 ));
                 self.return_to_agents_after_removal(tui, app_server, thread_id)
                     .await?;
-                AppRunControl::Continue
+                AppRunControl::Exit(ExitReason::UserRequested)
             }
             Err(err) => {
                 self.chat_widget
@@ -4371,7 +4371,7 @@ impl App {
                 ));
                 self.return_to_agents_after_removal(tui, app_server, thread_id)
                     .await?;
-                AppRunControl::Continue
+                AppRunControl::Exit(ExitReason::UserRequested)
             }
             Err(err) => {
                 self.chat_widget

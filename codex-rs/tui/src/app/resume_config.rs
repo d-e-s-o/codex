@@ -276,16 +276,6 @@ impl App {
             AppRunControl::Continue
         })?;
         if result.should_exit {
-            if options.cancel == Some(crate::onboarding::TrustCancelAction::CurrentTask) {
-                return Err(AppRunControl::Continue);
-            }
-            if self
-                .chat_widget
-                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-                .is_none()
-            {
-                self.open_agents_overview(app_server);
-            }
             return Err(AppRunControl::Continue);
         }
         if !app_server.uses_remote_workspace()

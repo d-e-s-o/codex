@@ -482,11 +482,8 @@ impl App {
             && key_event.kind == KeyEventKind::Press
         {
             let modifiers = key_event.modifiers;
-            if key_event.code == KeyCode::Esc && modifiers == KeyModifiers::NONE {
-                self.open_agents_overview(app_server);
-                return;
-            }
             let quit = match key_event.code {
+                KeyCode::Esc => modifiers == KeyModifiers::NONE,
                 KeyCode::Char('q' | 'Q') => {
                     modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT
                 }

@@ -103,7 +103,7 @@ pub(crate) async fn complete_session_start(
     }
 
     match confirm().await? {
-        UnarchiveChoice::Cancel => return Ok(SessionStartOutcome::CommandCenter),
+        UnarchiveChoice::Cancel => return Ok(SessionStartOutcome::Exit),
         UnarchiveChoice::Quit => return Ok(SessionStartOutcome::Exit),
         UnarchiveChoice::Unarchive => {}
     }

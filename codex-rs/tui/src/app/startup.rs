@@ -925,7 +925,7 @@ impl App {
             && !pending_startup_thread_start
             && !start_in_agents_overview;
         if startup_session_cancelled {
-            start_in_agents_overview = true;
+            return Ok(cancel_startup_sessions(app_server, &mut other_backends).await);
         }
         chat_widget.note_rendered_width(tui.terminal.last_known_screen_size.width);
         if pending_startup_thread_start && !start_in_agents_overview {
