@@ -749,6 +749,7 @@ impl App {
             }
             AppEvent::OpenResumePicker => {
                 self.pending_open_resume_picker = true;
+                self.pending_open_resume_picker_show_all = false;
             }
             AppEvent::OpenExternalAgentConfigMigration => {
                 let cwd = if self.chat_widget.thread_id().is_some()
@@ -4888,6 +4889,8 @@ impl App {
             .pending_archives
             .insert(thread_id, outcome_rx);
         self.open_agents_overview(app_server);
+        self.pending_open_resume_picker = true;
+        self.pending_open_resume_picker_show_all = true;
         Ok(AppRunControl::Continue)
     }
 
@@ -4941,6 +4944,8 @@ impl App {
                     .await;
                 self.reset_after_leaving_thread(tui).await;
                 self.open_agents_overview(app_server);
+                self.pending_open_resume_picker = true;
+                self.pending_open_resume_picker_show_all = true;
                 AppRunControl::Continue
             }
             Err(err) => {

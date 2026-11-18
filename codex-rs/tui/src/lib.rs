@@ -2017,6 +2017,7 @@ async fn run_ratatui_app(
         }
     }
 
+    let mut open_resume_picker_on_start = false;
     // The shared overview does not open a workspace; session selection checks trust when needed.
     if !matches!(
         session_selection,
@@ -2131,10 +2132,11 @@ async fn run_ratatui_app(
                 local_settings =
                     LocalSettings::from_layers(&config.codex_home, &config.config_layer_stack)?;
             }
-            session_selection = resume_picker::SessionSelection::AgentsOverview;
+            session_selection = resume_picker::SessionSelection::StartFresh;
             cli.prompt = None;
             cli.images.clear();
             startup_draft.update_session_selection(&mut tui, &session_selection)?;
+            open_resume_picker_on_start = true;
         }
     }
     if uses_embedded_network_policy {
@@ -2482,6 +2484,7 @@ async fn run_ratatui_app(
         images,
         session_selection,
         initial_permission_config,
+        open_resume_picker_on_start,
         feedback,
         is_first_run,
         should_prompt_windows_sandbox_nux_at_startup,
