@@ -39,6 +39,7 @@ impl App {
         &mut self,
         tui: &mut tui::Tui,
         backends: &mut super::backend_sessions::BackendSessions,
+        show_all: bool,
     ) -> Result<AppRunControl> {
         let displayed_session = backends.displayed;
         let displayed_owner = backends.displayed_owner();
@@ -62,8 +63,8 @@ impl App {
                 tui,
                 &self.config,
                 &self.local_settings,
-                /*show_all*/ false,
-                /*include_non_interactive*/ false,
+                show_all,
+                /*include_non_interactive*/ show_all,
                 crate::resume_picker::ResumePickerAppServers::new(
                     backends.picker_views(),
                     displayed_owner,
@@ -126,8 +127,32 @@ impl App {
             | SessionSelection::AgentsOverview => {
                 self.refresh_in_memory_config_from_disk_best_effort("closing the session picker")
                     .await;
+                if self.current_displayed_thread_id().is_none()
+                    && !self.pending_startup_thread_start
+                {
+                    // The previous thread was archived or deleted, so the
+                    // command-center backdrop is nowhere to return to.
+                    if matches!(selection, SessionSelection::Exit) {
+                        return Ok(AppRunControl::Exit(ExitReason::UserRequested));
+                    }
+                    let control = self
+                        .new_agents_overview_session(tui, app_server, /*cwd*/ None)
+                        .await?;
+                    if self.current_displayed_thread_id().is_none() {
+                        self.pending_open_resume_picker = true;
+                        self.pending_open_resume_picker_show_all = true;
+                    }
+                    return Ok(control);
+                }
             }
-            SessionSelection::Fork(_) => {}
+            SessionSelection::Fork(_) => {
+                if self.current_displayed_thread_id().is_none()
+                    && !self.pending_startup_thread_start
+                {
+                    self.pending_open_resume_picker = true;
+                    self.pending_open_resume_picker_show_all = true;
+                }
+            }
         }
 
         self.chat_widget.maybe_send_next_queued_input();

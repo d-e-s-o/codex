@@ -2145,7 +2145,11 @@ async fn in_app_remote_resume_picker_lists_all_providers_after_provider_switch()
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_alt_screen_enabled(/*enabled*/ false);
     tui.pause_events();
-    let mut picker = Box::pin(app.open_resume_picker_for_backends(&mut tui, &mut backends));
+    let mut picker = Box::pin(app.open_resume_picker_for_backends(
+        &mut tui,
+        &mut backends,
+        /*show_all*/ false,
+    ));
     let params = tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 5), async {
         loop {
             if let Some(params) = recorded_params(&requests, "thread/list").pop() {
