@@ -670,7 +670,11 @@ async fn resume_picker_cancels_a_held_cloud_show_more_page() -> Result<()> {
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_alt_screen_enabled(/*enabled*/ false);
     tui.pause_events();
-    let mut picker = Box::pin(app.open_resume_picker_for_backends(&mut tui, &mut backends));
+    let mut picker = Box::pin(app.open_resume_picker_for_backends(
+        &mut tui,
+        &mut backends,
+        /*show_all*/ false,
+    ));
     let list = tokio::time::timeout(Duration::from_secs(/*secs*/ 10), async {
         tokio::select! {
             result = &mut picker => panic!("picker exited before listing Cloud tasks: {result:?}"),

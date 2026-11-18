@@ -579,7 +579,8 @@ impl App {
         {
             let modifiers = key_event.modifiers;
             if key_event.code == KeyCode::Esc && modifiers == KeyModifiers::NONE {
-                self.open_agents_overview(app_server);
+                self.pending_open_resume_picker = true;
+                self.pending_open_resume_picker_show_all = true;
                 return;
             }
             let quit = match key_event.code {

@@ -299,6 +299,7 @@ impl App {
         initial_images: Vec<PathBuf>,
         session_selection: SessionSelection,
         initial_resume_config: Option<Box<Config>>,
+        mut open_resume_picker_on_start: bool,
         feedback: codex_feedback::CodexFeedback,
         is_first_run: bool,
         should_prompt_windows_sandbox_nux_at_startup: bool,
@@ -687,11 +688,11 @@ impl App {
                 &initial_images,
             );
         let thread_and_widget_started_at = Instant::now();
-        let pending_startup_thread_start = matches!(
+        let mut pending_startup_thread_start = matches!(
             &session_selection,
             SessionSelection::StartFresh | SessionSelection::Exit
         );
-        let mut start_in_agents_overview =
+        let start_in_agents_overview =
             matches!(&session_selection, SessionSelection::AgentsOverview);
         let mut read_only_thread = false;
         let mut provider_error = None;
@@ -1047,7 +1048,18 @@ impl App {
             && !pending_startup_thread_start
             && !start_in_agents_overview;
         if startup_session_cancelled {
-            start_in_agents_overview = true;
+            open_resume_picker_on_start = true;
+            pending_startup_thread_start = true;
+            chat_widget.set_queue_submissions_until_session_configured(/*queue*/ true);
+            spawn_startup_thread_start(
+                &app_server,
+                local_settings.clone(),
+                config.clone(),
+                launch_choices.clone(),
+                app_event_tx.clone(),
+                managed_worktree.clone(),
+                backend_preference_context.clone(),
+            );
         }
         chat_widget.note_rendered_width(tui.terminal.last_known_screen_size.width);
         if pending_startup_thread_start && !start_in_agents_overview {
@@ -1237,6 +1249,7 @@ See the Codex keymap documentation for supported actions and examples."
                 None
             },
             pending_open_resume_picker: false,
+            pending_open_resume_picker_show_all: false,
             pending_working_directory_change: None,
             pending_start_managed_worktree: None,
             pending_managed_worktree_creation: false,
@@ -1294,6 +1307,10 @@ See the Codex keymap documentation for supported actions and examples."
             app.open_agents_overview(&app_server);
         } else {
             app.refresh_agents_overview_threads(&app_server);
+        }
+        if open_resume_picker_on_start {
+            app.pending_open_resume_picker = true;
+            app.pending_open_resume_picker_show_all = true;
         }
         if let Some(entry) = startup_hooks_browser {
             app.chat_widget.open_hooks_browser(entry);
@@ -1555,7 +1572,15 @@ See the Codex keymap documentation for supported actions and examples."
                 if app.pending_open_resume_picker && app.agents_overview.pending_archives.is_empty()
                 {
                     app.pending_open_resume_picker = false;
-                    match Box::pin(app.open_resume_picker_for_backends(tui, &mut backends)).await {
+                    let show_all = app.pending_open_resume_picker_show_all;
+                    app.pending_open_resume_picker_show_all = false;
+                    match Box::pin(app.open_resume_picker_for_backends(
+                        tui,
+                        &mut backends,
+                        show_all,
+                    ))
+                    .await
+                    {
                         Ok(AppRunControl::Continue) => {}
                         Ok(AppRunControl::Exit(reason)) => break Ok(reason),
                         Err(err) if app.recover_transport_error(&err) => {}

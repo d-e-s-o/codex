@@ -718,6 +718,10 @@ pub(crate) struct App {
     pending_server_version_notice: Option<crate::status::remote_connection::ServerVersionNotice>,
     /// Opens the session picker after event dispatch returns, with a fresh stack.
     pending_open_resume_picker: bool,
+    /// Opens the unfiltered picker (all cwds plus non-interactive sources)
+    /// with `pending_open_resume_picker`, like `codex resume --all
+    /// --include-non-interactive`.
+    pending_open_resume_picker_show_all: bool,
     /// Runs a requested /cd after event dispatch returns, with a fresh stack.
     pending_working_directory_change: Option<working_directory::PendingWorkingDirectoryChange>,
     /// Starts worktree setup after the event handler returns, with a fresh stack.
