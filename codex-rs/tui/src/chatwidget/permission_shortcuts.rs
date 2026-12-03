@@ -29,6 +29,10 @@ impl ChatWidget {
             return true;
         };
 
+        // Always show the picker so custom profiles stay reachable.
+        self.request_permission_profiles();
+        return true;
+
         let Some(discovery) = self.permission_discovery.as_ref() else {
             self.request_permission_profiles();
             return true;
