@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::app::WindowsSandboxHost;
+use crate::app_backtrack::SIDE_REWIND_UNAVAILABLE_MESSAGE;
 use crate::app_event::ManagedWorktreeMode;
 use crate::app_event::ThreadGoalSetMode;
 use crate::bottom_pane::prompt_args::parse_slash_name;
@@ -391,6 +392,41 @@ impl ChatWidget {
             }
             SlashCommand::Fork => {
                 self.show_session_checkout_picker(ManagedWorktreeMode::Fork, /*name*/ None);
+            }
+            SlashCommand::Rewind => {
+                // A temporary side chat is an ephemeral thread, which the
+                // app-server will not revert, so decline before confirming.
+                if self.active_side_conversation && self.config.ephemeral {
+                    self.add_error_message(SIDE_REWIND_UNAVAILABLE_MESSAGE.to_string());
+                    return;
+                }
+                self.bottom_pane.show_selection_view(SelectionViewParams {
+                    title: Some("Rewind to the previous prompt?".to_string()),
+                    subtitle: Some(
+                        "That turn is discarded and its prompt returns to the composer."
+                            .to_string(),
+                    ),
+                    footer_hint: Some(standard_popup_hint_line()),
+                    items: vec![
+                        SelectionItem {
+                            name: "No, keep this conversation".to_string(),
+                            description: Some("Return to the current session".to_string()),
+                            dismiss_on_select: true,
+                            ..Default::default()
+                        },
+                        SelectionItem {
+                            name: "Yes, rewind".to_string(),
+                            description: Some("Discard it and edit the prompt".to_string()),
+                            actions: vec![Box::new(|tx| {
+                                tx.send(AppEvent::RewindLatestPrompt);
+                            })],
+                            dismiss_on_select: true,
+                            ..Default::default()
+                        },
+                    ],
+                    ..SelectionViewParams::confirmation()
+                });
+                self.request_redraw();
             }
             SlashCommand::Worktree => {
                 self.show_managed_worktree_picker();
@@ -1464,6 +1500,7 @@ impl ChatWidget {
             | SlashCommand::Clear
             | SlashCommand::Resume
             | SlashCommand::Fork
+            | SlashCommand::Rewind
             | SlashCommand::Init
             | SlashCommand::Compact
             | SlashCommand::Review

@@ -1010,6 +1010,9 @@ impl App {
                 }
                 tui.frame_requester().schedule_frame();
             }
+            AppEvent::RewindLatestPrompt => {
+                self.rewind_latest_prompt();
+            }
             AppEvent::RevertSessionForPromptEdit {
                 thread_id,
                 selected_cell,
@@ -1042,7 +1045,7 @@ impl App {
                     return Ok(AppRunControl::Continue);
                 };
                 let nth_user_message = crate::app_backtrack::user_count(&self.transcript_cells[..index]);
-                let selection: Result<(String, Vec<Turn>)> = async {
+                let selection: Result<(String, usize, Vec<Turn>)> = async {
                     let channel = self.threads.thread_event_channels.get(&thread_id)
                         .ok_or_else(|| color_eyre::eyre::eyre!("the selected thread is no longer available"))?;
                     let (loaded, latest_turn_id) = {
@@ -1066,16 +1069,17 @@ impl App {
                     if thread.turns.last().map(|turn| &turn.id) != latest_turn_id.as_ref() {
                         color_eyre::eyre::bail!("thread history changed; reload the session before editing this prompt");
                     }
-                    let before_turn_id = crate::app_backtrack::backtrack_revert_before_turn_id(
-                        self.chat_widget.mention_projection(),
-                        &mut thread.turns,
-                        &loaded,
-                        nth_user_message,
-                        &mut prompt,
-                    )?;
-                    Ok((before_turn_id, thread.turns))
+                    let (before_turn_id, first_prompt) =
+                        crate::app_backtrack::backtrack_revert_before_turn_id(
+                            self.chat_widget.mention_projection(),
+                            &mut thread.turns,
+                            &loaded,
+                            nth_user_message,
+                            &mut prompt,
+                        )?;
+                    Ok((before_turn_id, first_prompt, thread.turns))
                 }.await;
-                let (before_turn_id, mut retained_turns) = match selection {
+                let (before_turn_id, first_prompt, mut retained_turns) = match selection {
                     Ok(selection) => selection,
                     Err(err) => {
                         self.restore_backtrack_prompt_after_revert_error(prompt, err);
@@ -1159,7 +1163,7 @@ impl App {
                 // The existing reset barrier keeps terminal input blocked until then.
                 self.pending_thread_switch_resets += 1;
                 self.app_event_tx.send(AppEvent::FinishPromptRevert {
-                    thread_id, nth_user_message,
+                    thread_id, nth_user_message: first_prompt,
                 });
             }
             AppEvent::FinishPromptRevert { thread_id, nth_user_message } => {
