@@ -212,6 +212,20 @@ impl App {
         None
     }
 
+    /// Retrieve whether the displayed thread is a temporary side chat.
+    ///
+    /// Temporary side chats are ephemeral threads, which the app-server refuses
+    /// to revert, so `/rewind` has to decline before sending the request.
+    pub(crate) fn displayed_thread_is_temporary_side_chat(&self) -> bool {
+        let Some(thread_id) = self.chat_widget.thread_id() else {
+            return false;
+        };
+        self.threads
+            .side_threads
+            .get(&thread_id)
+            .is_some_and(|side| side.storage == SideChatStorage::Temporary)
+    }
+
     pub(super) fn sync_side_thread_ui(&mut self) {
         if self.zoomed_thread.is_some() && self.zoomed_thread != self.open_pane_focus() {
             self.zoomed_thread = None;

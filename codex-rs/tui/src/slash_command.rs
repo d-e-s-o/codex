@@ -35,6 +35,7 @@ pub enum SlashCommand {
     Delete,
     Resume,
     Fork,
+    Rewind,
     Worktree,
     App,
     Init,
@@ -109,6 +110,7 @@ impl SlashCommand {
             SlashCommand::Delete => "permanently delete this session",
             SlashCommand::Clear => "clear the terminal and start a new chat",
             SlashCommand::Fork => "fork the current chat",
+            SlashCommand::Rewind => "drop the last turn and reopen its prompt for editing",
             SlashCommand::Worktree => "start or continue a conversation in a new worktree",
             SlashCommand::App => "continue this session in the Desktop app",
             SlashCommand::Quit | SlashCommand::Exit => "exit Codex",
@@ -212,6 +214,7 @@ impl SlashCommand {
         matches!(
             self,
             SlashCommand::Copy
+                | SlashCommand::Rewind
                 | SlashCommand::Archive
                 | SlashCommand::Dot
                 | SlashCommand::Agents
@@ -272,6 +275,7 @@ impl SlashCommand {
         match self {
             SlashCommand::Delete
             | SlashCommand::Fork
+            | SlashCommand::Rewind
             | SlashCommand::Worktree
             | SlashCommand::Init
             | SlashCommand::Compact

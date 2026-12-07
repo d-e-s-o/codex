@@ -17,18 +17,43 @@ use std::borrow::Cow;
 use std::io;
 use std::path::Path;
 
+/// Where the side-conversation bootstrap items live relative to one rollout file.
+pub(super) enum SideChatBoundary {
+    /// This file holds the boundary, written at the enclosed timestamp.
+    Found(String),
+    /// This file defers its retained prefix to an ancestor, which is how a
+    /// reverted side chat keeps the bootstrap items it no longer stores itself.
+    PrefixReferenced,
+    /// This rollout is not a side conversation.
+    NotSideChat,
+}
+
 pub(super) async fn side_context_checkpoint(path: Option<&Path>) -> io::Result<Option<String>> {
+    match scan_side_chat_boundary(path).await? {
+        SideChatBoundary::Found(timestamp) => Ok(Some(timestamp)),
+        _ => Ok(None),
+    }
+}
+
+/// Locate the boundary in one rollout file, without following its lineage.
+async fn scan_side_chat_boundary(path: Option<&Path>) -> io::Result<SideChatBoundary> {
     let Some(path) = path else {
-        return Ok(None);
+        return Ok(SideChatBoundary::NotSideChat);
     };
     let mut reader = codex_rollout::open_rollout_line_reader(path).await?;
     // The two bootstrap items are written before the first child turn. Inspect
     // only the child's own records, even when its parent has side context.
     let mut has_policy = false;
+    let mut deferred_prefix = false;
     while let Some(line) = reader.next_line().await? {
         let record = codex_rollout::parse_rollout_line(&line)?;
         match record.item {
-            RolloutItem::SessionMeta(meta) if !meta.meta.attached_thread => return Ok(None),
+            RolloutItem::SessionMeta(meta) => {
+                if !meta.meta.attached_thread {
+                    return Ok(SideChatBoundary::NotSideChat);
+                }
+                deferred_prefix = meta.meta.history_base.is_some();
+            }
             RolloutItem::ResponseItem(ResponseItemEnvelope {
                 item: ResponseItem::Message { role, content, .. },
                 ..
@@ -39,7 +64,7 @@ pub(super) async fn side_context_checkpoint(path: Option<&Path>) -> io::Result<O
                 match role.as_str() {
                     "developer" => has_policy |= SideConversationPolicy::matches_text(text),
                     "user" if has_policy && text.lines().next() == Some(SIDE_BOUNDARY_TITLE) => {
-                        return Ok(Some(record.timestamp));
+                        return Ok(SideChatBoundary::Found(record.timestamp));
                     }
                     _ => {}
                 }
@@ -51,7 +76,11 @@ pub(super) async fn side_context_checkpoint(path: Option<&Path>) -> io::Result<O
             _ => {}
         }
     }
-    Ok(None)
+    Ok(if deferred_prefix {
+        SideChatBoundary::PrefixReferenced
+    } else {
+        SideChatBoundary::NotSideChat
+    })
 }
 
 fn name_written_before_boundary(written: &str, checkpoint: &str) -> bool {
@@ -250,9 +279,13 @@ impl AppServerSession {
             let Ok(id) = ThreadId::from_string(&thread.id) else {
                 continue;
             };
-            let checkpoint = match side_context_checkpoint(thread.path.as_deref()).await {
-                Ok(Some(timestamp)) => timestamp,
-                Ok(None) => continue,
+            let checkpoint = match scan_side_chat_boundary(thread.path.as_deref()).await {
+                Ok(SideChatBoundary::Found(timestamp)) => Some(timestamp),
+                // A reverted side chat keeps its bootstrap items in the ancestor it
+                // references. The chat is still here, so list it; only the name
+                // heuristic below has no boundary timestamp to work with.
+                Ok(SideChatBoundary::PrefixReferenced) => None,
+                Ok(SideChatBoundary::NotSideChat) => continue,
                 Err(error) => {
                     tracing::warn!(%id, %error, "failed to read side chat context");
                     continue;
@@ -260,12 +293,15 @@ impl AppServerSession {
             };
             // Older servers write the inherited name during fork, before the TUI installs the
             // side-chat boundary. A later name write is an explicit rename, even to the same text.
-            let name = thread.name.filter(|name| {
-                !indexed_names.get(&id).is_some_and(|entry| {
-                    entry.thread_name == *name
-                        && name_written_before_boundary(&entry.updated_at, &checkpoint)
-                })
-            });
+            let name = match checkpoint {
+                Some(checkpoint) => thread.name.filter(|name| {
+                    !indexed_names.get(&id).is_some_and(|entry| {
+                        entry.thread_name == *name
+                            && name_written_before_boundary(&entry.updated_at, &checkpoint)
+                    })
+                }),
+                None => thread.name,
+            };
             let preview = if name.is_none() {
                 self.side_chat_prompt(id, SortDirection::Asc)
                     .await

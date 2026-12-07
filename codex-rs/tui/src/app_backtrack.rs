@@ -57,6 +57,8 @@ use crossterm::event::KeyEventKind;
 const NO_PREVIOUS_MESSAGE_TO_EDIT: &str = "No previous message to edit.";
 pub(crate) const SIDE_EDIT_PREVIOUS_UNAVAILABLE_MESSAGE: &str =
     "Editing previous prompts is unavailable in side conversations.";
+pub(crate) const SIDE_REWIND_UNAVAILABLE_MESSAGE: &str =
+    "Rewind is unavailable in a temporary side conversation. Rewind from the main thread instead.";
 
 /// Aggregates all backtrack-related state used by the App.
 #[derive(Default)]
@@ -165,6 +167,43 @@ impl App {
         }
     }
 
+    /// Revert before the most recent prompt without previewing the transcript first.
+    ///
+    /// Unlike the Esc gesture, `/rewind` never opens the browsing overlay, so it
+    /// has to resolve the highlighted prompt itself rather than depend on primed
+    /// backtrack state. We reuse the same revert path so both entry points share
+    /// one set of guards.
+    ///
+    /// A side conversation rewinds its own copy of the transcript, so the parent
+    /// thread keeps everything it had. Only a temporary side chat is off limits,
+    /// because the app-server will not revert an ephemeral thread.
+    pub(crate) fn rewind_latest_prompt(&mut self) {
+        if self.displayed_thread_is_temporary_side_chat() {
+            self.chat_widget
+                .add_error_message(SIDE_REWIND_UNAVAILABLE_MESSAGE.to_string());
+            return;
+        }
+        if !has_backtrack_target(&self.transcript_cells) {
+            self.chat_widget
+                .add_info_message(NO_PREVIOUS_MESSAGE_TO_EDIT.to_string(), /*hint*/ None);
+            return;
+        }
+
+        self.backtrack.base_id = self.chat_widget.thread_id();
+        // We already know at least one user prompt exists, so this cannot underflow.
+        self.backtrack.nth_user_message = user_count(&self.transcript_cells) - 1;
+
+        // The selection check also rejects a thread that changed underneath us,
+        // which the Esc path can absorb silently but a typed command cannot.
+        let Some(selection) = self.confirm_backtrack_from_main() else {
+            self.chat_widget.add_error_message(
+                "The previous prompt is no longer available to rewind to.".to_string(),
+            );
+            return;
+        };
+        self.revert_to_selection(selection);
+    }
+
     /// Revert the current thread before the selected prompt.
     pub(crate) fn apply_backtrack_selection(&mut self, selection: BacktrackSelection) {
         if self.chat_widget.side_conversation_active() {
@@ -174,6 +213,11 @@ impl App {
             return;
         }
 
+        self.revert_to_selection(selection);
+    }
+
+    /// Revert a selection whose caller already vetted side-conversation access.
+    fn revert_to_selection(&mut self, selection: BacktrackSelection) {
         if self.chat_widget.thread_id() != Some(selection.thread_id) {
             return;
         }
@@ -612,21 +656,23 @@ pub(crate) fn loaded_prompt_boundaries(turns: &[Turn]) -> Vec<(String, Option<St
         .collect()
 }
 
-/// Find the persisted turn that contains a selected transcript prompt.
+/// Find the turn to revert for a selected transcript prompt.
 ///
 /// Replay hides review prompts and other display-empty inputs, so the selected ordinal must be
 /// resolved against the same visible projection before restoring its canonical mention bindings.
 /// On success, retain only the displayed prefix preceding the selected turn.
 ///
-/// A turn can contain multiple user messages when it was steered. Only its initial prompt can be
-/// reopened independently because app-server cannot revert in the middle of a turn.
+/// Reverts are turn-granular because app-server cannot revert in the middle of a turn, so a
+/// selected steer discards its turn's opening prompt too. `prompt` then becomes that opening
+/// prompt, which is the one the trimmed transcript ends with, and the returned ordinal marks
+/// where the displayed trim belongs.
 pub(crate) fn backtrack_revert_before_turn_id(
     projection: MentionProjection,
     turns: &mut Vec<Turn>,
     loaded: &[(String, Option<String>)],
     nth_user_message: usize,
     prompt: &mut UserMessage,
-) -> Result<String> {
+) -> Result<(String, usize)> {
     // Items are paged in completion order. A late result can leave multiple turns
     // partially loaded, so each turn has its own boundary. New live turns follow
     // the loaded tail and have no clipped items.
@@ -658,6 +704,10 @@ pub(crate) fn backtrack_revert_before_turn_id(
     let mut visible_user_messages_seen = 0_usize;
     let mut review_mode = false;
     for (turn_index, turn) in turns.iter().enumerate() {
+        // Visible prompts already counted inside this turn. Reverting removes the
+        // whole turn, so its opening prompt is where the transcript trim belongs.
+        let mut visible_prompts_in_turn = 0_usize;
+        let mut turn_opening: Option<UserMessage> = None;
         let first_item = offsets[turn_index];
         let hidden_nested_review_turn = turn_index > 0
             && turns.get(turn_index - 1).is_some_and(|previous| {
@@ -670,13 +720,6 @@ pub(crate) fn backtrack_revert_before_turn_id(
                         matches!(&item.payload, ThreadItemPayload::ExitedReviewMode { .. })
                     })
             });
-        // Clipped items affect whether an input is a steer, but were never displayed and
-        // therefore must not change the transcript's review visibility or prompt ordinals.
-        let mut user_messages_in_turn = turn
-            .item_payloads()
-            .take(first_item)
-            .filter(|item| matches!(item, ThreadItemPayload::UserMessage { .. }))
-            .count();
         for item in &turn.items[first_item..] {
             let content = match &item.payload {
                 ThreadItemPayload::EnteredReviewMode { .. } => {
@@ -690,8 +733,6 @@ pub(crate) fn backtrack_revert_before_turn_id(
                 ThreadItemPayload::UserMessage { content, .. } => content,
                 _ => continue,
             };
-            let is_steer = user_messages_in_turn > 0;
-            user_messages_in_turn = user_messages_in_turn.saturating_add(/*rhs*/ 1);
             if review_mode {
                 continue;
             }
@@ -711,15 +752,36 @@ pub(crate) fn backtrack_revert_before_turn_id(
             {
                 continue;
             }
+            if visible_prompts_in_turn == 0 {
+                let (mention_bindings, text_elements) = recalled_mentions(content);
+                // Match the original transcript first. Only the editable copy gets quote framing.
+                let text = display
+                    .editable_reply_text()
+                    .unwrap_or_else(|| display.message.clone());
+                let opening = UserMessage {
+                    text,
+                    local_images: display
+                        .local_images
+                        .iter()
+                        .enumerate()
+                        .map(|(index, path)| LocalImageAttachment {
+                            placeholder: local_image_label_text(index + 1),
+                            path: path.clone(),
+                        })
+                        .collect(),
+                    remote_image_urls: display.remote_image_urls.clone(),
+                    text_elements,
+                    mention_bindings,
+                };
+                turn_opening = Some(opening);
+            }
             if visible_user_messages_seen != nth_user_message {
                 visible_user_messages_seen =
                     visible_user_messages_seen.saturating_add(/*rhs*/ 1);
+                visible_prompts_in_turn = visible_prompts_in_turn.saturating_add(/*rhs*/ 1);
                 continue;
             }
 
-            if is_steer {
-                bail!("the selected prompt is a steer and cannot be edited independently");
-            }
             if matches!(turn.status, TurnStatus::InProgress) {
                 bail!("the selected prompt belongs to a turn that is still in progress");
             }
@@ -732,18 +794,19 @@ pub(crate) fn backtrack_revert_before_turn_id(
             {
                 bail!("the selected transcript prompt no longer matches the persisted thread");
             }
-            (prompt.mention_bindings, prompt.text_elements) = recalled_mentions(content);
-            // Match the original transcript first. Only the editable copy gets quote framing.
-            if let Some(text) = display.editable_reply_text() {
-                prompt.text = text;
-            }
-
+            // SANITY: every visible prompt captures this turn's opening before the
+            // ordinal check above, so a resolved selection always has one.
+            let Some(opening) = turn_opening else {
+                bail!("the selected prompt was not found in the persisted thread");
+            };
+            let first_prompt = visible_user_messages_seen.saturating_sub(visible_prompts_in_turn);
             let before_turn_id = turn.id.clone();
+            *prompt = opening;
             turns.truncate(turn_index);
             for (turn, offset) in turns.iter_mut().zip(offsets) {
                 turn.items.drain(..offset);
             }
-            return Ok(before_turn_id);
+            return Ok((before_turn_id, first_prompt));
         }
         if turn.status == TurnStatus::Interrupted {
             review_mode = false;
@@ -940,7 +1003,8 @@ mod tests {
                 /*nth_user_message*/ 0,
                 &mut prompt("turn-1-prompt-0"),
             )
-            .expect("first prompt should resolve"),
+            .expect("first prompt should resolve")
+            .0,
             "turn-1".to_string()
         );
         assert_eq!(
@@ -951,32 +1015,33 @@ mod tests {
                 /*nth_user_message*/ 1,
                 &mut prompt("turn-2-prompt-0"),
             )
-            .expect("later prompt should resolve"),
+            .expect("later prompt should resolve")
+            .0,
             "turn-2".to_string()
         );
     }
 
     #[test]
-    fn backtrack_revert_before_turn_id_rejects_mid_turn_steers() {
+    fn backtrack_revert_reverts_whole_turn_for_mid_turn_steers() {
         let mut turns = vec![turn(
             "turn-1",
             TurnStatus::Completed,
             /*user_messages*/ 2,
         )];
+        let mut selected = prompt("turn-1-prompt-1");
 
-        let error = backtrack_revert_before_turn_id(
+        let revert = backtrack_revert_before_turn_id(
             MentionProjection::Unchanged,
             &mut turns,
             &[],
             /*nth_user_message*/ 1,
-            &mut prompt("turn-1-prompt-1"),
+            &mut selected,
         )
-        .expect_err("a steer cannot be edited independently");
+        .expect("a steer reverts its whole turn");
 
-        assert_eq!(
-            error.to_string(),
-            "the selected prompt is a steer and cannot be edited independently"
-        );
+        assert_eq!(revert, ("turn-1".to_string(), 0));
+        assert_eq!(selected.text, "turn-1-prompt-0");
+        assert!(turns.is_empty());
     }
 
     #[test]
@@ -1017,14 +1082,15 @@ mod tests {
                 /*nth_user_message*/ 0,
                 &mut prompt("second-prompt-0"),
             )
-            .expect("edit the visible copy"),
+            .expect("edit the visible copy")
+            .0,
             "fourth"
         );
         assert_eq!(turns, expected);
     }
 
     #[test]
-    fn backtrack_revert_partial_history_does_not_make_a_steer_editable() {
+    fn backtrack_revert_partial_history_reopens_the_first_visible_prompt() {
         let mut turns = vec![turn(
             "turn-1",
             TurnStatus::Completed,
@@ -1034,18 +1100,19 @@ mod tests {
             turns[0].id.clone(),
             Some(turns[0].items[1].id().to_string()),
         );
-        let error = backtrack_revert_before_turn_id(
+        let mut selected = prompt("turn-1-prompt-1");
+
+        let revert = backtrack_revert_before_turn_id(
             MentionProjection::Unchanged,
             &mut turns,
             &[start_item],
             /*nth_user_message*/ 0,
-            &mut prompt("turn-1-prompt-1"),
+            &mut selected,
         )
-        .expect_err("the loaded page starts mid-turn");
-        assert_eq!(
-            error.to_string(),
-            "the selected prompt is a steer and cannot be edited independently"
-        );
+        .expect("the loaded page starts mid-turn, so its steer opens the turn");
+
+        assert_eq!(revert, ("turn-1".to_string(), 0));
+        assert_eq!(selected.text, "turn-1-prompt-1");
     }
 
     #[test]
@@ -1134,7 +1201,8 @@ mod tests {
                 /*nth_user_message*/ 1,
                 &mut prompt("turn-2-prompt-0"),
             )
-            .expect("the visible prompt after review should resolve"),
+            .expect("the visible prompt after review should resolve")
+            .0,
             "turn-2".to_string()
         );
         // This loaded page starts after the review marker, so its review prompt is visible.
@@ -1150,7 +1218,8 @@ mod tests {
                 /*nth_user_message*/ 1,
                 &mut prompt("turn-2-prompt-0"),
             )
-            .expect("ordinal must match the clipped transcript"),
+            .expect("ordinal must match the clipped transcript")
+            .0,
             "turn-2"
         );
     }
@@ -1222,7 +1291,8 @@ mod tests {
                 /*nth_user_message*/ 0,
                 &mut prompt("turn-2-prompt-0"),
             )
-            .expect("the visible prompt after a nested review should resolve"),
+            .expect("the visible prompt after a nested review should resolve")
+            .0,
             "turn-2".to_string()
         );
     }
@@ -1325,7 +1395,8 @@ mod tests {
                 /*nth_user_message*/ 1,
                 &mut selected_prompt,
             )
-            .expect("the selected prompt should resolve"),
+            .expect("the selected prompt should resolve")
+            .0,
             "turn-2".to_string()
         );
         assert_eq!(
