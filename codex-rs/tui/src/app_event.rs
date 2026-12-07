@@ -896,6 +896,13 @@ pub(crate) enum AppEvent {
         name: Option<String>,
     },
 
+    /// Revert before the most recent prompt, resolving it from the transcript.
+    ///
+    /// This is the `/rewind` request. It stays separate from the revert event so
+    /// the prompt-identity guards on [`AppEvent::RevertSessionForPromptEdit`] keep
+    /// running against a selection the composer could not have forged.
+    RewindLatestPrompt,
+
     /// Revert before a selected prompt, retaining its identity across queued history pages.
     RevertSessionForPromptEdit {
         thread_id: ThreadId,
