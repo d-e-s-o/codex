@@ -154,6 +154,41 @@ impl App {
         }
     }
 
+    /// Revert before the most recent prompt without previewing the transcript first.
+    ///
+    /// Unlike the Esc gesture, `/rewind` never opens the browsing overlay, so it
+    /// has to resolve the highlighted prompt itself rather than depend on primed
+    /// backtrack state. We reuse the same selection path so both entry points
+    /// share one revert and one set of guards.
+    pub(crate) fn rewind_latest_prompt(&mut self) {
+        if self.chat_widget.side_conversation_active() {
+            self.reset_backtrack_state();
+            self.chat_widget
+                .add_error_message(SIDE_EDIT_PREVIOUS_UNAVAILABLE_MESSAGE.to_string());
+            return;
+        }
+        if !has_backtrack_target(&self.transcript_cells) {
+            self.reset_backtrack_state();
+            self.chat_widget
+                .add_info_message(NO_PREVIOUS_MESSAGE_TO_EDIT.to_string(), /*hint*/ None);
+            return;
+        }
+
+        self.backtrack.base_id = self.chat_widget.thread_id();
+        // We already know at least one user prompt exists, so this cannot underflow.
+        self.backtrack.nth_user_message = user_count(&self.transcript_cells) - 1;
+
+        // The selection check also rejects a thread that changed underneath us,
+        // which the Esc path can absorb silently but a typed command cannot.
+        let Some(selection) = self.confirm_backtrack_from_main() else {
+            self.chat_widget.add_error_message(
+                "The previous prompt is no longer available to rewind to.".to_string(),
+            );
+            return;
+        };
+        self.apply_backtrack_selection(selection);
+    }
+
     /// Revert the current thread before the selected prompt.
     pub(crate) fn apply_backtrack_selection(&mut self, selection: BacktrackSelection) {
         if self.chat_widget.side_conversation_active() {

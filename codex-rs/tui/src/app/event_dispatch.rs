@@ -873,6 +873,9 @@ impl App {
                 }
                 tui.frame_requester().schedule_frame();
             }
+            AppEvent::RewindLatestPrompt => {
+                self.rewind_latest_prompt();
+            }
             AppEvent::RevertSessionForPromptEdit {
                 thread_id,
                 selected_cell,
