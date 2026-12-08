@@ -1924,6 +1924,16 @@ async fn run_ratatui_app(
     }
     startup_draft.apply_settings(&local_settings, config.cwd.as_path());
 
+    // NB: Everything that still interprets relative paths against the
+    //     invocation cwd has run by this point, so make the process
+    //     itself follow the session cwd (--cd, --worktree, resume
+    //     elsewhere).
+    if !uses_remote_workspace_or_environment(&app_server_target, &environment_manager)
+        && let Err(error) = std::env::set_current_dir(config.cwd.as_path())
+    {
+        tracing::warn!(%error, "failed to follow the session cwd in the process cwd");
+    }
+
     if config.model_provider_id != startup_model_provider {
         startup_account = None;
         if matches!(&app_server_target, AppServerTarget::Embedded) {

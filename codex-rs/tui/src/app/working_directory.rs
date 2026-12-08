@@ -606,6 +606,15 @@ impl App {
             name_error,
             selected_profile,
         } = attach;
+
+        if let Err(error) = std::env::set_current_dir(cwd.as_path()) {
+            tracing::warn!(%error, "failed to follow directory change in the process cwd");
+            self.chat_widget.add_warning_message(format!(
+                "Session moved to {} but the process working directory could not follow: {error}",
+                cwd.display()
+            ));
+        }
+
         self.local_settings = local_settings;
         self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
         self.config = *config;
