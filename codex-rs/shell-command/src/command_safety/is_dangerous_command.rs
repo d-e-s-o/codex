@@ -139,10 +139,6 @@ fn dangerous_command_match_for_exec(
         .and_then(|command| executable_name_lookup_key(command, platform));
 
     match cmd0.as_deref() {
-        Some("rm") if rm_args_include_force_option(&command[1..]) => {
-            Some(DangerousCommandMatch::ForcedRm)
-        }
-
         // For sudo <cmd>, simply check <cmd>.
         Some("sudo") => {
             dangerous_command_match_with_depth(&command[1..], wrapper_depth + 1, platform)
