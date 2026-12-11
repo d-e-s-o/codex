@@ -416,8 +416,11 @@ impl App {
 
     /// Insert each page once, keeping session headers and any backtrack selection in place.
     fn prepend_older_transcript_cells(&mut self, cells: Vec<Arc<dyn HistoryCell>>) -> Range<usize> {
+        let added_prompts = crate::app_backtrack::user_count(&cells);
+        if let Some((side, floor)) = self.backtrack.side_floor {
+            self.backtrack.side_floor = Some((side, floor.saturating_add(added_prompts)));
+        }
         if self.backtrack.overlay_preview_active {
-            let added_prompts = crate::app_backtrack::user_count(&cells);
             self.backtrack.nth_user_message = if self.backtrack.nth_user_message == usize::MAX {
                 added_prompts.checked_sub(1).unwrap_or(usize::MAX)
             } else {

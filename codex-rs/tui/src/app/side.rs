@@ -212,6 +212,19 @@ impl App {
         None
     }
 
+    /// Retrieve whether the displayed thread is a temporary side chat.
+    ///
+    /// Temporary side chats are ephemeral threads, which the app-server refuses
+    /// to revert, so `/rewind` has to decline before sending the request.
+    pub(crate) fn displayed_thread_is_temporary_side_chat(&self) -> bool {
+        let Some(thread_id) = self.chat_widget.thread_id() else {
+            return false;
+        };
+        self.side_threads
+            .get(&thread_id)
+            .is_some_and(|side| side.storage == SideChatStorage::Temporary)
+    }
+
     pub(super) fn sync_side_thread_ui(&mut self) {
         if self.zoomed_thread.is_some() && self.zoomed_thread != self.open_pane_focus() {
             self.zoomed_thread = None;
@@ -256,6 +269,19 @@ impl App {
             SideChatStorage::Temporary => self
                 .chat_widget
                 .set_thread_rename_block_message(SIDE_RENAME_BLOCK_MESSAGE),
+        }
+        // Count the displayed prompts as the side conversation's own boundary.
+        // This is exact for a fork created here and only ever over-counts for a
+        // resumed side chat, which narrows what `/rewind` may target rather than
+        // letting it reach the parent thread's history.
+        if let Some(side_id) = self.chat_widget.thread_id()
+            && !self
+                .backtrack
+                .side_floor
+                .is_some_and(|(floor_side, _)| floor_side == side_id)
+        {
+            let inherited = crate::app_backtrack::user_count(&self.transcript_cells);
+            self.backtrack.side_floor = Some((side_id, inherited));
         }
         self.chat_widget
             .set_side_conversation_active(/*active*/ true);

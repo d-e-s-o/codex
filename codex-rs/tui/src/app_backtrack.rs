@@ -56,6 +56,8 @@ use crossterm::event::KeyEventKind;
 const NO_PREVIOUS_MESSAGE_TO_EDIT: &str = "No previous message to edit.";
 pub(crate) const SIDE_EDIT_PREVIOUS_UNAVAILABLE_MESSAGE: &str =
     "Editing previous prompts is unavailable in side conversations.";
+pub(crate) const SIDE_REWIND_UNAVAILABLE_MESSAGE: &str =
+    "Rewind is unavailable in this side conversation. Rewind from the main thread instead.";
 
 /// Aggregates all backtrack-related state used by the App.
 #[derive(Default)]
@@ -79,6 +81,12 @@ pub(crate) struct BacktrackState {
     pub(crate) select_exit_key: Option<crate::key_hint::KeyBinding>,
     /// Preserve the initiating key while a select-and-follow copy is pending.
     pub(crate) pending_select_exit_key: Option<(u64, crate::key_hint::KeyBinding)>,
+    /// Side conversation whose inherited prompt count we recorded, and that count.
+    ///
+    /// `/rewind` may only target prompts at or past the recorded count, so a
+    /// conversation with no record cannot rewind into history owned by its
+    /// parent thread.
+    pub(crate) side_floor: Option<(ThreadId, usize)>,
     origin: Option<browsing::BrowsingOrigin>,
 }
 
@@ -158,25 +166,27 @@ impl App {
     ///
     /// Unlike the Esc gesture, `/rewind` never opens the browsing overlay, so it
     /// has to resolve the highlighted prompt itself rather than depend on primed
-    /// backtrack state. We reuse the same selection path so both entry points
-    /// share one revert and one set of guards.
+    /// backtrack state. We reuse the same revert path so both entry points share
+    /// one set of guards.
+    ///
+    /// A side conversation keeps the parent's turns as inherited reference
+    /// material, so only prompts at or past [`BacktrackState::side_floor`] are
+    /// eligible and rewinding can never truncate the parent's history.
     pub(crate) fn rewind_latest_prompt(&mut self) {
-        if self.chat_widget.side_conversation_active() {
-            self.reset_backtrack_state();
+        let Some(inherited) = self.inherited_prompt_floor() else {
             self.chat_widget
-                .add_error_message(SIDE_EDIT_PREVIOUS_UNAVAILABLE_MESSAGE.to_string());
+                .add_error_message(SIDE_REWIND_UNAVAILABLE_MESSAGE.to_string());
             return;
-        }
-        if !has_backtrack_target(&self.transcript_cells) {
-            self.reset_backtrack_state();
+        };
+        let prompts = user_count(&self.transcript_cells);
+        if prompts <= inherited {
             self.chat_widget
                 .add_info_message(NO_PREVIOUS_MESSAGE_TO_EDIT.to_string(), /*hint*/ None);
             return;
         }
 
         self.backtrack.base_id = self.chat_widget.thread_id();
-        // We already know at least one user prompt exists, so this cannot underflow.
-        self.backtrack.nth_user_message = user_count(&self.transcript_cells) - 1;
+        self.backtrack.nth_user_message = prompts - 1;
 
         // The selection check also rejects a thread that changed underneath us,
         // which the Esc path can absorb silently but a typed command cannot.
@@ -186,7 +196,26 @@ impl App {
             );
             return;
         };
-        self.apply_backtrack_selection(selection);
+        self.revert_to_selection(selection);
+    }
+
+    /// Retrieve the prompt count the displayed thread inherited from its parent.
+    ///
+    /// Returns `None` when rewind must not run here: a temporary side chat is an
+    /// ephemeral thread that the app-server will not revert, and a side
+    /// conversation with no recorded fork point would leave us guessing at the
+    /// boundary between the parent's prompts and our own.
+    fn inherited_prompt_floor(&self) -> Option<usize> {
+        if !self.chat_widget.side_conversation_active() {
+            return Some(/*inherited*/ 0);
+        }
+        if self.displayed_thread_is_temporary_side_chat() {
+            return None;
+        }
+        match self.backtrack.side_floor {
+            Some((side, floor)) if Some(side) == self.chat_widget.thread_id() => Some(floor),
+            _ => None,
+        }
     }
 
     /// Revert the current thread before the selected prompt.
@@ -198,6 +227,11 @@ impl App {
             return;
         }
 
+        self.revert_to_selection(selection);
+    }
+
+    /// Revert a selection whose caller already vetted side-conversation access.
+    fn revert_to_selection(&mut self, selection: BacktrackSelection) {
         if self.chat_widget.thread_id() != Some(selection.thread_id) {
             return;
         }

@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::app::WindowsSandboxHost;
+use crate::app_backtrack::SIDE_REWIND_UNAVAILABLE_MESSAGE;
 use crate::app_event::ManagedWorktreeMode;
 use crate::app_event::ThreadGoalSetMode;
 use crate::bottom_pane::prompt_args::parse_slash_name;
@@ -376,6 +377,12 @@ impl ChatWidget {
                 self.show_session_checkout_picker(ManagedWorktreeMode::Fork, /*name*/ None);
             }
             SlashCommand::Rewind => {
+                // A temporary side chat is an ephemeral thread, which the
+                // app-server will not revert, so decline before confirming.
+                if self.active_side_conversation && self.config.ephemeral {
+                    self.add_error_message(SIDE_REWIND_UNAVAILABLE_MESSAGE.to_string());
+                    return;
+                }
                 self.bottom_pane.show_selection_view(SelectionViewParams {
                     title: Some("Rewind to the previous prompt?".to_string()),
                     subtitle: Some(
