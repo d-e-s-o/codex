@@ -875,6 +875,11 @@ impl App {
                     );
                 }
             }
+            AppEvent::DeleteSideThread(target) => {
+                if self.current_displayed_thread_id() == Some(target) {
+                    crate::boxed_future!(self.delete_side_thread(tui, app_server, target)).await?;
+                }
+            }
             AppEvent::ArchivePrimaryChecked(key, removes_primary) => {
                 if let Some(archive) = self.threads.overview.pending_archives.get_mut(&key) {
                     archive.targets.extend(archive.unchecked_primary.take().filter(|_| removes_primary));
