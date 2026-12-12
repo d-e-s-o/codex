@@ -913,6 +913,13 @@ pub(crate) enum AppEvent {
     /// Permanently delete the current active main thread and return to the command center.
     DeleteCurrentThread,
 
+    /// Permanently delete the displayed side conversation and return to its parent.
+    ///
+    /// This is the `/delete` request inside a side conversation. It stays
+    /// separate from [`AppEvent::DeleteCurrentThread`] because that one tears
+    /// the main session down and lands in the command center.
+    DeleteSideThread(ThreadId),
+
     /// Fork the current session into a new thread, optionally assigning it a name.
     ForkCurrentSession {
         name: Option<String>,

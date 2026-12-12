@@ -37,6 +37,8 @@ struct PreparedSlashCommandArgs {
 const SIDE_STARTING_CONTEXT_LABEL: &str = "Side starting...";
 const SIDE_SLASH_COMMAND_UNAVAILABLE_HINT: &str =
     "Press Ctrl+C to return to the main thread first.";
+const SIDE_DELETE_UNAVAILABLE_MESSAGE: &str =
+    "Temporary side conversations are never saved. Press Ctrl+C to close and discard this one.";
 const GOAL_USAGE_HINT: &str = "Example: /goal improve benchmark coverage";
 const RAW_USAGE: &str = "Usage: /raw [on|off]";
 const USAGE_CHATGPT_LOGIN_REQUIRED: &str = "Sign in with ChatGPT to use /usage.";
@@ -338,6 +340,48 @@ impl ChatWidget {
                 self.show_archive_confirmation(/*side_thread_id*/ None, warning.to_string());
             }
             SlashCommand::Delete => {
+                // A temporary side chat is an ephemeral thread, which the
+                // app-server never persists and refuses to delete, so decline
+                // before confirming.
+                if self.active_side_conversation && self.config.ephemeral {
+                    self.add_error_message(SIDE_DELETE_UNAVAILABLE_MESSAGE.to_string());
+                    return;
+                }
+                if self.active_side_conversation {
+                    let Some(thread_id) = self.thread_id else {
+                        return;
+                    };
+                    self.bottom_pane.show_selection_view(SelectionViewParams {
+                        title: Some("Delete this side conversation?".to_string()),
+                        subtitle: Some(
+                            "Removes the chat from the parent's Side chats. Cannot be undone."
+                                .to_string(),
+                        ),
+                        footer_hint: Some(standard_popup_hint_line()),
+                        items: vec![
+                            SelectionItem {
+                                name: "No, keep this conversation".to_string(),
+                                description: Some("Return to the side conversation".to_string()),
+                                dismiss_on_select: true,
+                                ..Default::default()
+                            },
+                            SelectionItem {
+                                name: "Yes, delete and return to the main thread".to_string(),
+                                description: Some(
+                                    "Permanently delete this side conversation now".to_string(),
+                                ),
+                                actions: vec![Box::new(move |tx| {
+                                    tx.send(AppEvent::DeleteSideThread(thread_id));
+                                })],
+                                dismiss_on_select: true,
+                                ..Default::default()
+                            },
+                        ],
+                        ..SelectionViewParams::confirmation()
+                    });
+                    self.request_redraw();
+                    return;
+                }
                 self.bottom_pane.show_selection_view(SelectionViewParams {
                     title: Some("Delete this session?".to_string()),
                     subtitle: Some(

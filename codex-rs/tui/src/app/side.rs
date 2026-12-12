@@ -774,6 +774,46 @@ impl App {
         }
     }
 
+    /// Delete a saved side conversation and hand focus back to its parent.
+    ///
+    /// Temporary side chats are ephemeral threads that the app-server refuses
+    /// to delete, so `/delete` declines those before reaching this point. The
+    /// server tears the fork down; only local bookkeeping and the return
+    /// navigation remain.
+    pub(super) async fn delete_side_thread(
+        &mut self,
+        tui: &mut tui::Tui,
+        app_server: &mut AppServerSession,
+        thread_id: ThreadId,
+    ) -> Result<()> {
+        let Some(parent) = self
+            .threads
+            .side_threads
+            .get(&thread_id)
+            .map(|side| side.parent_thread_id)
+        else {
+            return Ok(());
+        };
+        if let Err(err) = app_server.thread_delete(thread_id).await {
+            self.chat_widget.add_error_message(format!(
+                "Failed to delete side conversation {thread_id}: {err:#}"
+            ));
+            return Ok(());
+        }
+        self.track_agents_overview_notification(&ServerNotification::ThreadDeleted(
+            codex_app_server_protocol::ThreadDeletedNotification {
+                thread_id: thread_id.to_string(),
+            },
+        ));
+        self.discard_closed_side_thread(thread_id).await;
+        self.select_agent_thread(tui, app_server, parent).await?;
+        if self.current_displayed_thread_id() == Some(parent) {
+            tui.frame_requester().schedule_frame();
+            self.focus_returned_parent_composer(parent).await?;
+        }
+        Ok(())
+    }
+
     pub(super) fn side_fork_config(&self) -> Config {
         let mut fork_config = self.chat_widget.config_ref().clone();
         let parent_model = self.chat_widget.current_model();

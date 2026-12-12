@@ -822,6 +822,11 @@ impl App {
                     crate::boxed_future!(sidebar_close::execute(self, tui, app_server, target, sidebar_close::Action::Archive)).await?;
                 }
             }
+            AppEvent::DeleteSideThread(target) => {
+                if self.current_displayed_thread_id() == Some(target) {
+                    crate::boxed_future!(self.delete_side_thread(tui, app_server, target)).await?;
+                }
+            }
             AppEvent::ArchiveFinished { backend_id, thread_id, result } => {
                 if self.threads.overview.pending_archives.remove(&thread_id).is_some() {
                     match result {

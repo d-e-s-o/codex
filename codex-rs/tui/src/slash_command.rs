@@ -222,6 +222,7 @@ impl SlashCommand {
                 | SlashCommand::Usage
                 | SlashCommand::Ide
                 | SlashCommand::Rename
+                | SlashCommand::Delete
         )
     }
 
