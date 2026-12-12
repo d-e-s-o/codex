@@ -105,7 +105,7 @@ pub(crate) fn history_prompt_style() -> Style {
         return history_prompt_fallback(effective_stdout_color_level());
     };
     let (foreground, alpha) = if is_light(background) {
-        ((0, 0, 0), 0.02)
+        ((0, 0, 0), 0.08)
     } else {
         ((255, 255, 255), 0.16)
     };
