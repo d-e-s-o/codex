@@ -35,11 +35,13 @@ use codex_models_manager::manager::ModelsEndpointFuture;
 use codex_models_manager::manager::ModelsEndpointResponse;
 use codex_otel::TelemetryAuthMode;
 use codex_protocol::error::CodexErr;
+use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CoreResult;
 use codex_response_debug_context::extract_response_debug_context;
 use codex_response_debug_context::telemetry_transport_error_message;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 use http::HeaderMap;
+use tokio::time::sleep;
 use tokio::time::timeout;
 
 use crate::auth::agent_identity_telemetry;
@@ -52,27 +54,64 @@ use crate::request_setup::resolve_request_auth;
 const MODELS_REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 const MODELS_ENDPOINT: &str = "/models";
 const FEDRAMP_CODEX_BASE_URL: &str = "https://gov.chatgpt.com/backend-api/codex";
+// A local inference server can still be starting when a fresh thread is requested.
+const SERVED_MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
+const SERVED_MODEL_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Return the only model advertised by an OpenAI-compatible provider.
 ///
-/// Discovery is best effort. Failures, timeouts, and responses with zero or multiple models
-/// return `None`.
+/// Discovery is best effort. Transient startup failures are retried for a bounded period.
+/// Failures, timeouts, and responses with zero or multiple models return `None`.
 pub async fn sole_served_model(
     provider: &dyn ModelProvider,
     http_client_factory: HttpClientFactory,
 ) -> Option<String> {
-    let result = timeout(
-        MODELS_REFRESH_TIMEOUT,
-        fetch_sole_served_model(provider, http_client_factory),
-    )
+    let result = timeout(SERVED_MODEL_DISCOVERY_TIMEOUT, async {
+        loop {
+            let attempt = timeout(
+                MODELS_REFRESH_TIMEOUT,
+                fetch_sole_served_model(provider, http_client_factory.clone()),
+            )
+            .await;
+            match attempt {
+                Ok(Ok(model)) => break model,
+                Ok(Err(error)) if is_retryable_served_model_error(&error) => {
+                    sleep(SERVED_MODEL_RETRY_INTERVAL).await;
+                }
+                Ok(Err(_)) => break None,
+                Err(_) => {
+                    sleep(SERVED_MODEL_RETRY_INTERVAL).await;
+                }
+            }
+        }
+    })
     .await;
     match result {
-        Ok(Ok(model)) => model,
-        Ok(Err(_)) | Err(_) => {
+        Ok(model) => model,
+        Err(_) => {
             tracing::debug!("served-model discovery failed; using configured model");
             None
         }
     }
+}
+
+/// Whether a failed discovery attempt may succeed after the provider finishes starting.
+fn is_retryable_served_model_error(error: &CodexErr) -> bool {
+    let is_server_error = match error.details() {
+        CodexErrorDetails::UnexpectedStatus(response) => response.status.is_server_error(),
+        _ => false,
+    };
+    is_server_error
+        || matches!(
+            error.details(),
+            CodexErrorDetails::ConnectionFailed(_)
+                | CodexErrorDetails::RequestTimeout
+                | CodexErrorDetails::RetryLimit(_)
+                | CodexErrorDetails::Stream(_)
+                | CodexErrorDetails::InternalServerError
+                | CodexErrorDetails::ServerOverloaded
+                | CodexErrorDetails::PolicyCapacityUnavailable
+        )
 }
 
 async fn fetch_sole_served_model(
