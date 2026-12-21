@@ -1621,13 +1621,17 @@ impl ThreadRequestProcessor {
         daybreak_program_propagation_enrolled: Option<bool>,
         environment_requests: Option<Vec<TurnEnvironmentRequest>>,
         service_name: Option<String>,
-        allow_provider_model_fallback: bool,
+        mut allow_provider_model_fallback: bool,
         experimental_raw_events: bool,
         request_trace: Option<W3cTraceContext>,
         initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
     ) -> Result<(), JSONRPCErrorError> {
         let thread_start_started_at = std::time::Instant::now();
         let requested_cwd = typesafe_overrides.cwd.clone();
+        let model_override = typesafe_overrides.model.is_some()
+            || config_overrides
+                .as_ref()
+                .is_some_and(|overrides| overrides.contains_key("model"));
         let mut config = config_manager
             .load_with_overrides(config_overrides.clone(), typesafe_overrides.clone())
             .await
@@ -1702,6 +1706,19 @@ impl ThreadRequestProcessor {
                 )
                 .await
                 .map_err(|err| config_load_error(&err))?;
+        }
+
+        // Resumes restore their saved model through thread/resume instead.
+        if !model_override {
+            if let Some(model) = listener_task_context
+                .thread_manager
+                .sole_served_model(&config)
+                .await
+            {
+                config.model = Some(model);
+                // The probe confirmed this model, so catalog fallback must not replace it.
+                allow_provider_model_fallback = false;
+            }
         }
 
         // Thread config can include project-local warnings absent at initialization.

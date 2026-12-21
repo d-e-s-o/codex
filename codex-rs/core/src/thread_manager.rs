@@ -1404,6 +1404,17 @@ impl ThreadManager {
             .await
     }
 
+    /// Return the only model currently served by the configured provider.
+    pub async fn sole_served_model(&self, config: &Config) -> Option<String> {
+        if config.model_provider.is_amazon_bedrock() || config.model_provider.is_gcp() {
+            return None;
+        }
+        let provider_auth = self.catalog_auth_context(config);
+        let provider = provider_auth.model_provider(config.model_provider.clone());
+        codex_model_provider::sole_served_model(provider.as_ref(), config.http_client_factory())
+            .await
+    }
+
     pub fn list_collaboration_modes(&self) -> Vec<CollaborationModeMask> {
         self.state.model_catalog.manager.list_collaboration_modes()
     }

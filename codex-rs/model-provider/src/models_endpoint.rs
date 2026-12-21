@@ -45,12 +45,73 @@ use tokio::time::timeout;
 use crate::auth::agent_identity_telemetry;
 use crate::auth::uses_fedramp_api_key;
 use crate::combined_auth::compose_auth;
+use crate::provider::ModelProvider;
 use crate::provider::resolve_api_provider;
 use crate::request_setup::resolve_request_auth;
 
 const MODELS_REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 const MODELS_ENDPOINT: &str = "/models";
 const FEDRAMP_CODEX_BASE_URL: &str = "https://gov.chatgpt.com/backend-api/codex";
+
+/// Return the only model advertised by an OpenAI-compatible provider.
+///
+/// Discovery is best effort. Failures, timeouts, and responses with zero or multiple models
+/// return `None`.
+pub async fn sole_served_model(
+    provider: &dyn ModelProvider,
+    http_client_factory: HttpClientFactory,
+) -> Option<String> {
+    let result = timeout(
+        MODELS_REFRESH_TIMEOUT,
+        fetch_sole_served_model(provider, http_client_factory),
+    )
+    .await;
+    match result {
+        Ok(Ok(model)) => model,
+        Ok(Err(_)) | Err(_) => {
+            tracing::debug!("served-model discovery failed; using configured model");
+            None
+        }
+    }
+}
+
+async fn fetch_sole_served_model(
+    provider: &dyn ModelProvider,
+    http_client_factory: HttpClientFactory,
+) -> CoreResult<Option<String>> {
+    #[derive(serde::Deserialize)]
+    struct ServedModelsResponse {
+        data: Vec<ServedModel>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ServedModel {
+        id: String,
+    }
+
+    let request = crate::resolve_request(
+        provider,
+        /*scope*/ None,
+        /*routing*/ None,
+        http_client_factory,
+    )
+    .await?;
+    let request_url = request.api_provider.url_for_path(MODELS_ENDPOINT);
+    let transport = request.http_transport(MODELS_ENDPOINT)?;
+    let client = ModelsClient::new(transport, request.api_provider, request.api_auth);
+    let (body, _) = client
+        .list_models_raw(request_url, HeaderMap::new(), Some(1024 * 1024))
+        .await
+        .map_err(map_api_error)?;
+    let response: ServedModelsResponse = serde_json::from_slice(&body)?;
+    let [model] = response.data.as_slice() else {
+        return Ok(None);
+    };
+    if model.id.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(model.id.clone()))
+}
 
 fn catalog_dispatch_target(request_url: &str) -> &'static str {
     CatalogLookupPurpose::dispatch_target(|expected| {
