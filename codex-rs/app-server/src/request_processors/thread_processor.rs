@@ -1628,6 +1628,10 @@ impl ThreadRequestProcessor {
     ) -> Result<(), JSONRPCErrorError> {
         let thread_start_started_at = std::time::Instant::now();
         let requested_cwd = typesafe_overrides.cwd.clone();
+        let model_override = typesafe_overrides.model.is_some()
+            || config_overrides
+                .as_ref()
+                .is_some_and(|overrides| overrides.contains_key("model"));
         let mut config = config_manager
             .load_with_overrides(config_overrides.clone(), typesafe_overrides.clone())
             .await
@@ -1855,6 +1859,14 @@ impl ThreadRequestProcessor {
                 otel.name = "app_server.thread_start.config_snapshot",
             ))
             .await;
+        // Defer provider discovery until the first turn so startup does not require a running engine.
+        if !model_override {
+            thread
+                .thread_extension_data()
+                .insert(codex_core::PendingServedModelDiscovery {
+                    model: config_snapshot.model.clone(),
+                });
+        }
         let mut thread = build_thread_from_loaded_snapshot(&thread, &config_snapshot)?;
         thread.project_id = project_id.clone();
         thread.daybreak_enabled = daybreak_enabled;

@@ -418,6 +418,13 @@ pub enum PromptCacheKey {
     Omit,
 }
 
+/// Marks a fresh thread whose model should be discovered on its first turn.
+#[derive(Debug)]
+pub struct PendingServedModelDiscovery {
+    /// The model selected when the thread started.
+    pub model: String,
+}
+
 pub struct StartThreadOptions {
     /// Tool version captured by a host preparing a child on another runtime.
     pub inherited_multi_agent_version: Option<MultiAgentVersion>,

@@ -199,6 +199,10 @@ impl SessionState {
         is_first_turn
     }
 
+    pub(crate) fn next_turn_is_first(&self) -> bool {
+        self.next_turn_is_first
+    }
+
     pub(crate) fn take_initial_settings_pending(&mut self) -> bool {
         let pending = self.initial_settings_pending;
         self.initial_settings_pending = false;

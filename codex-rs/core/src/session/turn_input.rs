@@ -114,6 +114,53 @@ struct PreparedTurnInputSettings {
     goal_daybreak: Option<Arc<GoalDaybreakAdmission>>,
 }
 
+/// Return a newly served model when discovery is still appropriate for this turn.
+async fn discover_served_model(
+    session: &Session,
+    discovery: &crate::PendingServedModelDiscovery,
+    updates: &SessionSettingsUpdate,
+) -> Option<String> {
+    if session.is_resumed {
+        return None;
+    }
+    let (current_mode, first_turn, config, provider) = {
+        let state = session.state.lock().await;
+        (
+            state
+                .session_configuration
+                .step_settings
+                .collaboration_mode
+                .clone(),
+            state.next_turn_is_first(),
+            Arc::clone(&state.session_configuration.original_config_do_not_use),
+            Arc::clone(&state.session_configuration.provider),
+        )
+    };
+    if !first_turn || current_mode.model() != discovery.model.as_str() {
+        return None;
+    }
+    let model_changed = updates
+        .step_settings
+        .model
+        .as_ref()
+        .is_some_and(|model| model.as_str() != current_mode.model())
+        || updates
+            .step_settings
+            .collaboration_mode
+            .as_ref()
+            .is_some_and(|mode| mode.model() != current_mode.model());
+    if model_changed {
+        return None;
+    }
+    if config.model_provider.is_amazon_bedrock() || config.model_provider.is_gcp() {
+        return None;
+    }
+    let model =
+        codex_model_provider::sole_served_model(provider.as_ref(), config.http_client_factory())
+            .await?;
+    (model.as_str() != current_mode.model()).then_some(model)
+}
+
 impl PreparedTurnInputSettings {
     /// Validates turn-input settings without applying them so rejected input
     /// leaves the thread unchanged.
@@ -179,14 +226,38 @@ impl PreparedTurnInputSettings {
             } else {
                 None
             };
-        let emit_thread_settings_applied = self.thread_settings_update.is_some();
-        let _settings_guard = if emit_thread_settings_applied {
+        let had_thread_settings = self.thread_settings_update.is_some();
+        // Defer provider discovery until the first new turn is ready to commit its settings.
+        let discovery = session
+            .services
+            .thread_extension_data
+            .get::<crate::PendingServedModelDiscovery>();
+        // Keep the settings lock across discovery so a concurrent model edit cannot win a race.
+        let _settings_guard = if had_thread_settings || discovery.is_some() {
             Some(thread_settings::acquire_persistence_lock(session).await)
         } else {
             None
         };
         let mut updates = self.thread_settings_update.unwrap_or_default();
         updates.service_tier_for_turn = service_tier;
+        let mut emit_thread_settings_applied = had_thread_settings;
+        let discovered_model = match discovery.as_ref() {
+            Some(discovery) if kind != TurnStartKind::Recovery => {
+                discover_served_model(session, discovery, &updates).await
+            }
+            _ => None,
+        };
+        if let Some(model) = discovered_model {
+            let mut discovered_updates = updates.clone();
+            discovered_updates.step_settings.model = Some(model.clone());
+            if let Some(mode) = &mut discovered_updates.step_settings.collaboration_mode {
+                mode.settings.model = model;
+            }
+            if session.preview_settings(&discovered_updates).await.is_ok() {
+                updates = discovered_updates;
+                emit_thread_settings_applied = true;
+            }
+        }
 
         let options = NewTurnContextOptions {
             client_turn_id,
@@ -214,6 +285,13 @@ impl PreparedTurnInputSettings {
                     .await?
             }
         };
+        // The first successful turn ends discovery, whether or not a sole model was found.
+        if turn_context.is_some() && discovery.is_some() {
+            session
+                .services
+                .thread_extension_data
+                .remove::<crate::PendingServedModelDiscovery>();
+        }
         let Some((turn_context, settings_snapshot)) = turn_context else {
             return Ok(None);
         };

@@ -214,6 +214,7 @@ pub use thread_manager::LoadedSuspendedAgent;
 pub use thread_manager::McpRefreshReason;
 pub use thread_manager::NetworkProxyHosting;
 pub use thread_manager::NewThread;
+pub use thread_manager::PendingServedModelDiscovery;
 pub use thread_manager::PromptCacheKey;
 pub use thread_manager::StartThreadOptions;
 pub use thread_manager::StartupModels;
