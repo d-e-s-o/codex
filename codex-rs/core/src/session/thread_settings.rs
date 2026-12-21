@@ -86,11 +86,23 @@ pub(super) async fn update(
     overrides: impl Into<WithTurnExtensionData<ThreadSettingsOverrides>>,
     reply_requested: bool,
 ) -> ConstraintResult<SessionSettingsCommit> {
+    let overrides = overrides.into();
+    let collaboration_mode_changed_model = match overrides.request.collaboration_mode.as_ref() {
+        Some(mode) => session.collaboration_mode().await.model() != mode.model(),
+        None => false,
+    };
+    let model_selection = overrides.request.model.is_some() || collaboration_mode_changed_model;
     let mut updates = prepare_update(overrides, &session.services.selected_capability_roots);
     updates.persist_effort = updates.step_settings.effort.is_some()
         || updates.step_settings.collaboration_mode.is_some();
     updates.host_acceptance_in_reply = reply_requested;
     let commit = session.update_settings(updates).await?;
+    if model_selection {
+        session
+            .services
+            .thread_extension_data
+            .remove::<crate::PendingServedModelDiscovery>();
+    }
     let active_turn = session.active_turn.lock().await;
     // A registered running task retains its lineage so it can be recovered after a daemon
     // restart. Reservations and finishing turns have no interrupted work to continue.

@@ -51,6 +51,7 @@ pub use codex_model_provider_info::RemoteCompactionSupport;
 pub use codex_protocol::account::ProviderAccount;
 pub use gateway_auth::GatewayAuthManager;
 pub use local_auth::LocalProviderAuth;
+pub use models_endpoint::sole_served_model;
 pub use provider::ModelProvider;
 pub use provider::ModelProviderFuture;
 pub use provider::ProviderAccountError;

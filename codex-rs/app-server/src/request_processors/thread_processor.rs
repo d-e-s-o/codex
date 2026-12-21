@@ -1652,6 +1652,10 @@ impl ThreadRequestProcessor {
     ) -> Result<(), JSONRPCErrorError> {
         let thread_start_started_at = std::time::Instant::now();
         let requested_cwd = typesafe_overrides.cwd.clone();
+        let model_override = typesafe_overrides.model.is_some()
+            || config_overrides
+                .as_ref()
+                .is_some_and(|overrides| overrides.contains_key("model"));
         let mut config = config_manager
             .load_with_overrides(config_overrides.clone(), typesafe_overrides.clone())
             .await
@@ -1889,6 +1893,14 @@ impl ThreadRequestProcessor {
                 otel.name = "app_server.thread_start.config_snapshot",
             ))
             .await;
+        // Defer provider discovery until the first turn so startup does not require a running engine.
+        if !model_override {
+            thread
+                .thread_extension_data()
+                .insert(codex_core::PendingServedModelDiscovery {
+                    model: config_snapshot.model.clone(),
+                });
+        }
         let mut thread = build_thread_from_loaded_snapshot(&thread, &config_snapshot)?;
         thread.project_id = project_id.clone();
         thread.daybreak_enabled = daybreak_enabled;
@@ -4694,6 +4706,8 @@ impl ThreadRequestProcessor {
             }
         }
         let response_history = thread_history.clone();
+        let discover_model_on_resume = matches!(&thread_history, InitialHistory::Resumed(_))
+            && !has_explicit_model_resume_override;
 
         match self
             .thread_manager
@@ -4716,6 +4730,13 @@ impl ThreadRequestProcessor {
                 session_configured,
                 ..
             }) => {
+                if discover_model_on_resume {
+                    codex_thread.thread_extension_data().insert(
+                        codex_core::PendingServedModelDiscovery {
+                            model: session_configured.model.clone(),
+                        },
+                    );
+                }
                 let ThreadResumeTarget::Client(request_id) = target else {
                     // Observe lifecycle events without attaching a client subscription.
                     self.thread_watch_manager
@@ -5090,6 +5111,19 @@ impl ThreadRequestProcessor {
                 &config_snapshot,
                 selected_service_tier.as_deref(),
             )?;
+            // A warm resume only arms discovery for an idle thread with no overrides.
+            if mismatch_details.is_empty()
+                && params.model.is_none()
+                && params.model_provider.is_none()
+                && params.config.is_none()
+                && !existing_thread.has_active_turn().await
+            {
+                existing_thread.thread_extension_data().insert(
+                    codex_core::PendingServedModelDiscovery {
+                        model: config_snapshot.model.clone(),
+                    },
+                );
+            }
             if !mismatch_details.is_empty() {
                 let has_subscribers = !self
                     .thread_state_manager
