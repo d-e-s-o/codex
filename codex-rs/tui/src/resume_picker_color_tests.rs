@@ -319,7 +319,8 @@ async fn narrow_toolbar_keeps_keyboard_focused_control_visible() {
                             .position(|row| row.contains(label))
                             .expect("keyboard-focused toolbar control stays visible");
                         let x = rows[y].find(value).unwrap();
-                        let focused_style = crate::bottom_pane::active_tab_style();
+                        let focused_style =
+                            toolbar_value("Active", /*active*/ true, /*focused*/ true).style;
                         let cells = (x..x + value.len())
                             .map(|x| &frame.buffer[(x as u16, y as u16)])
                             .collect::<Vec<_>>();

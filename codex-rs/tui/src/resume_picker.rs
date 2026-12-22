@@ -2862,12 +2862,20 @@ fn filter_control_spans(state: &PickerState, compact: bool) -> Vec<Span<'static>
 fn toolbar_value(label: &'static str, active: bool, focused: bool) -> Span<'static> {
     let value = format!(" {label} ");
     if active {
-        value.set_style(if focused {
+        let style = if focused {
             crate::bottom_pane::active_tab_style()
         } else {
-            let style = crate::style::user_message_style().bold().not_dim();
-            style.fg(readable_color_on(Color::Reset, style.bg))
-        })
+            crate::style::user_message_style().bold().not_dim()
+        };
+        let style = match (default_bg(), style.bg.and_then(crate::style::explicit_rgb)) {
+            (Some(background), Some(fill)) if is_light(background) => {
+                let fill = best_color(blend((0, 0, 0), fill, if focused { 0.20 } else { 0.08 }));
+                let foreground = style.fg.unwrap_or(Color::Reset);
+                style.bg(fill).fg(readable_color_on(foreground, Some(fill)))
+            }
+            _ => style,
+        };
+        value.set_style(style)
     } else {
         value.set_style(secondary_text_style())
     }
